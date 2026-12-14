@@ -1,37 +1,167 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
-    <title>NomadSwipe</title>
-    <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
-    <style id="expo-reset">
-      /* These styles make the body full-height */
-      html,
-      body {
-        height: 100%;
-      }
-      /* These styles disable body scrolling if you are using <ScrollView> */
-      body {
-        overflow: hidden;
-      }
-      /* These styles make the root element full-height */
-      #root {
-        display: flex;
-        height: 100%;
-        flex: 1;
-      }
-    </style>
-  <link rel="icon" href="/nomadswipe-ui-tester/favicon.ico" /></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NomadSwipe UI tester</title>
+<script>
+  // On a real phone the app opens full screen; the frame is for desktop browsers.
+  (function () {
+    var q = new URLSearchParams(location.search);
+    if (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600)
+      location.replace('app' + (q.get('path') || '/'));
+  })();
+</script>
+<style>
+  html, body { margin: 0; height: 100%; background: #e8e4dc; color: #1f1c18; font: 13px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  body.actual { overflow: auto; }
+  header { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; white-space: nowrap; }
+  header b { font-weight: 650; }
+  header .spec { color: #6b655c; overflow: hidden; text-overflow: ellipsis; }
+  header .grow { flex: 1; }
+  select, button, a.btn { font: inherit; color: inherit; background: #fff; border: 1px solid #cfc8bc; border-radius: 8px; padding: 5px 9px; cursor: pointer; text-decoration: none; }
+  main { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: flex-start; padding: 4px 16px 16px; }
+  .slot { flex: none; position: relative; }
+  .device { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #121212; border-radius: var(--outer); padding: var(--bezel);
+            box-shadow: 0 0 0 1.5px #3a3a3a inset, 0 0 0 2px #77736c, 0 24px 60px rgba(0,0,0,.28); }
+  .screen { position: relative; width: var(--w); height: var(--h); border-radius: var(--r); overflow: hidden; background: #111; isolation: isolate; }
+  iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+  .chrome { position: absolute; inset: 0; pointer-events: none; z-index: 1; color: #000; }
+  .bar, .island, .home { transition: color .2s; }
+  .bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; justify-content: space-between; }
+  .bar .side { display: flex; align-items: center; justify-content: center; gap: 6px; }
+  .ios .time { font: 600 17px/1 -apple-system, "SF Pro Text", system-ui, sans-serif; letter-spacing: -.2px; }
+  .android .time { font: 500 14px/1 "Google Sans", Roboto, system-ui, sans-serif; }
+  .island { position: absolute; background: #000; border-radius: 999px; }
+  .home { position: absolute; left: 50%; transform: translateX(-50%); background: currentColor; border-radius: 3px; opacity: .85; }
+</style>
+</head>
+<body>
+<header>
+  <b>NomadSwipe UI tester</b>
+  <select id="device" aria-label="Phone"></select>
+  <span class="spec" id="spec"></span>
+  <span class="grow"></span>
+  <button id="zoom" type="button" title="Fit the window, or real size (1 CSS px per point)">Fit</button>
+  <button id="reload" type="button" title="Restart the app with fresh demo data">Restart</button>
+  <a class="btn" id="full" target="_blank" rel="noopener">Open app alone</a>
+</header>
+<main><div class="slot" id="slot">
+  <div class="device" id="device-el">
+    <div class="screen">
+      <iframe id="app" title="NomadSwipe app" allow="geolocation; clipboard-write"></iframe>
+      <div class="chrome" id="chrome"></div>
+    </div>
+  </div>
+</div></main>
+<script>
+// Logical size (CSS px = iOS pt = Android dp), safe-area insets, screen corner radius and camera cutout of each phone.
+// iPhones: Apple UIKit values. Pixel 9: AOSP tokay overlay. Galaxy S25: viewport verified; insets and cutout estimated.
+var DEVICES = {
+  'iphone-16-pro': { name: 'iPhone 16 Pro', os: 'ios', w: 402, h: 874, top: 62, bottom: 34, r: 62, island: { w: 125, h: 36.7, y: 14 }, bar: 54 },
+  'iphone-16':     { name: 'iPhone 16',     os: 'ios', w: 393, h: 852, top: 59, bottom: 34, r: 55, island: { w: 125, h: 37, y: 11 }, bar: 54 },
+  // Android tops are cutout-sized status bars (published device tables); bottoms are the gesture-nav insets (Pixel 24 dp measured on the AOSP image).
+  'pixel-9':       { name: 'Pixel 9',       os: 'android', w: 412, h: 923, top: 36, bottom: 24, r: 50, hole: { d: 24, cy: 18 } },
+  'galaxy-s25':    { name: 'Galaxy S25',    os: 'android', w: 360, h: 780, top: 28, bottom: 16, r: 40, hole: { d: 16, cy: 14 } },
+};
+var BEZEL = 12;
+var q = new URLSearchParams(location.search);
+var id = DEVICES[q.get('device')] ? q.get('device') : 'iphone-16-pro';
+var actual = q.get('zoom') === '100';
+var $ = function (s) { return document.getElementById(s); };
+var frame = $('app'), sel = $('device');
 
-  <body>
-    <!-- Use static rendering with Expo Router to support running without JavaScript. -->
-    <noscript>
-      You need to enable JavaScript to run this app.
-    </noscript>
-    <!-- The root element for your Expo app. -->
-    <div id="root"></div>
-  <script src="/nomadswipe-ui-tester/_expo/static/js/web/entry-bbf61fc28e4b23fde9309474cd02f4fb.js" defer></script>
+Object.keys(DEVICES).forEach(function (k) { sel.add(new Option(DEVICES[k].name, k, false, k === id)); });
+
+var SIGNAL = '<svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>';
+var WIFI = '<svg width="16" height="12" viewBox="0 0 16 12"><path d="M8 2.2c2.4 0 4.6.9 6.3 2.5l1.2-1.3A10.6 10.6 0 0 0 8 .4 10.6 10.6 0 0 0 .5 3.4l1.2 1.3A8.8 8.8 0 0 1 8 2.2zm0 3.6c1.4 0 2.7.5 3.7 1.4l1.2-1.3A7.2 7.2 0 0 0 8 4a7.2 7.2 0 0 0-4.9 1.9l1.2 1.3c1-.9 2.3-1.4 3.7-1.4zM8 9.3l2.2-2.4A3.4 3.4 0 0 0 8 6.1c-.8 0-1.6.3-2.2.8L8 9.3z"/></svg>';
+var BATTERY = '<svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2.5"/><path d="M25 4.5v4c.8-.3 1.3-1.1 1.3-2s-.5-1.7-1.3-2z" opacity=".45"/></svg>';
+var ABATTERY = '<svg width="10" height="16" viewBox="0 0 10 16"><rect x="3" y="0" width="4" height="2" rx=".5"/><rect x="0" y="1.5" width="10" height="14.5" rx="1.5"/></svg>';
+
+function clock() { var d = new Date(); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
+
+function chromeHtml(d) {
+  var fill = 'fill="currentColor"';
+  if (d.os === 'ios') {
+    var x = (d.w - d.island.w) / 2, cy = d.island.y + d.island.h / 2;
+    return '<div class="bar ios" style="height:' + 2 * cy + 'px">'
+      + '<div class="side" style="width:' + x + 'px"><span class="time" data-clock>' + clock() + '</span></div>'
+      + '<div class="side" style="width:' + x + 'px">' + (SIGNAL + WIFI + BATTERY).replace(/<svg /g, '<svg ' + fill + ' ') + '</div></div>'
+      + '<div class="island" style="left:' + x + 'px;top:' + d.island.y + 'px;width:' + d.island.w + 'px;height:' + d.island.h + 'px"></div>'
+      + '<div class="home" style="bottom:8px;width:' + Math.round(d.w * 0.34) + 'px;height:5px"></div>';
+  }
+  var cy2 = d.hole.cy;
+  return '<div class="bar android" style="height:' + 2 * cy2 + 'px;padding:0 ' + Math.round(d.r * 0.45) + 'px;box-sizing:border-box">'
+    + '<div class="side"><span class="time" data-clock>' + clock() + '</span></div>'
+    + '<div class="side" style="gap:5px">' + (WIFI + SIGNAL + ABATTERY).replace(/<svg /g, '<svg ' + fill + ' ') + '</div></div>'
+    + '<div class="island" style="left:' + (d.w - d.hole.d) / 2 + 'px;top:' + (cy2 - d.hole.d / 2) + 'px;width:' + d.hole.d + 'px;height:' + d.hole.d + 'px"></div>'
+    + '<div class="home" style="bottom:' + Math.round((d.bottom - 4) / 2) + 'px;width:108px;height:4px;border-radius:2px"></div>';
+}
+
+function appPath() {
+  try { var l = frame.contentWindow.location; return l.pathname.replace(/^.*?\/app(?=\/|$)/, '') + l.search || '/'; } catch (e) { return null; }
+}
+
+function load(path) {
+  var d = DEVICES[id];
+  var el = $('device-el');
+  el.style.setProperty('--w', d.w + 'px'); el.style.setProperty('--h', d.h + 'px'); el.style.setProperty('--r', d.r + 'px');
+  el.style.setProperty('--bezel', BEZEL + 'px'); el.style.setProperty('--outer', d.r + BEZEL + 'px');
+  $('chrome').innerHTML = chromeHtml(d);
+  $('spec').textContent = d.w + ' × ' + d.h + ' · safe area ' + d.top + ' / ' + d.bottom;
+  // The app reads its safe-area insets from the frame element (CSS env() insets are 0 inside an iframe).
+  frame.dataset.insets = JSON.stringify({ top: d.top, bottom: d.bottom, left: 0, right: 0 });
+  frame.dataset.os = d.os; // the app's own code lays out for this OS (stubs/deps/Platform.js)
+  frame.src = 'app' + (path || '/');
+  $('full').href = 'app' + (path || '/');
+  fit();
+}
+
+function fit() {
+  var d = DEVICES[id], W = d.w + 2 * BEZEL, H = d.h + 2 * BEZEL, m = document.querySelector('main');
+  var s = actual ? 1 : Math.min(1, (m.clientWidth - 32) / W, (m.clientHeight - 20) / H);
+  $('device-el').style.transform = 'scale(' + s + ')';
+  $('slot').style.width = W * s + 'px'; $('slot').style.height = H * s + 'px';
+  $('zoom').textContent = actual ? 'Real size' : 'Fit ' + Math.round(s * 100) + '%';
+  document.body.classList.toggle('actual', actual);
+}
+
+function sync() {
+  var p = appPath();
+  if (p) $('full').href = 'app' + p;
+  var u = new URL(location.href);
+  u.searchParams.set('device', id);
+  if (p && p !== '/') u.searchParams.set('path', p); else u.searchParams.delete('path');
+  if (actual) u.searchParams.set('zoom', '100'); else u.searchParams.delete('zoom');
+  if (u.href !== location.href) history.replaceState(null, '', u);
+}
+
+sel.onchange = function () { var p = appPath(); id = sel.value; load(p); sync(); };
+$('zoom').onclick = function () { actual = !actual; fit(); sync(); };
+$('reload').onclick = function () { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} load(appPath()); };
+addEventListener('resize', fit);
+
+// Status bar and home indicator turn white over dark screens, as the phone does (photo viewer, dark sheets).
+function shade(x, y) {
+  try {
+    var doc = frame.contentDocument, w = frame.contentWindow;
+    for (var el = doc.elementFromPoint(x, y); el; el = el.parentElement) {
+      if (el.tagName === 'IMG') return '#000'; // map tiles and photos: keep the default
+      var m = w.getComputedStyle(el).backgroundColor.match(/[\d.]+/g);
+      if (m && (m[3] === undefined || +m[3] > 0.5)) return (0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2]) / 255 > 0.5 ? '#000' : '#fff';
+    }
+  } catch (e) {}
+  return '#000';
+}
+setInterval(function () {
+  var d = DEVICES[id], c = $('chrome');
+  var bar = c.querySelector('.bar'), home = c.querySelector('.home');
+  if (bar) bar.style.color = shade(d.w * 0.2, 4);
+  if (home) home.style.color = shade(d.w / 2, d.h - 4);
+}, 300);
+setInterval(function () { document.querySelectorAll('[data-clock]').forEach(function (n) { n.textContent = clock(); }); sync(); }, 1000);
+load(q.get('path'));
+</script>
 </body>
 </html>
