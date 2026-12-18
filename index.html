@@ -14,14 +14,18 @@
 </script>
 <style>
   html, body { margin: 0; height: 100%; background: #e8e4dc; color: #1f1c18; font: 13px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  body { display: flex; flex-direction: column; overflow: hidden; }
+  body { display: flex; flex-direction: column; overflow: hidden; --drawer-w: 300px; }
   body.actual { overflow: auto; }
   header { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 14px; white-space: nowrap; }
   header b { font-weight: 650; }
   header .spec { color: #6b655c; overflow: hidden; text-overflow: ellipsis; }
   header .grow { flex: 1; }
   select, button, a.btn { font: inherit; color: inherit; background: #fff; border: 1px solid #cfc8bc; border-radius: 8px; padding: 5px 9px; cursor: pointer; text-decoration: none; }
-  main { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: flex-start; padding: 4px 16px 16px; }
+  button[aria-pressed="true"], button[aria-expanded="true"] { background: #1f1c18; color: #fff; border-color: #1f1c18; }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid #1f1c18; outline-offset: 2px; }
+  .stage { flex: 1; min-height: 0; display: flex; }
+  main { flex: 1; min-width: 0; min-height: 0; display: flex; justify-content: center; align-items: flex-start; padding: 4px 16px 16px; }
   .slot { flex: none; position: relative; }
   .device { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #121212; border-radius: var(--outer); padding: var(--bezel);
             box-shadow: 0 0 0 1.5px #3a3a3a inset, 0 0 0 2px #77736c, 0 24px 60px rgba(0,0,0,.28); }
@@ -33,8 +37,36 @@
   .bar .side { display: flex; align-items: center; justify-content: center; gap: 6px; }
   .ios .time { font: 600 17px/1 -apple-system, "SF Pro Text", system-ui, sans-serif; letter-spacing: -.2px; }
   .android .time { font: 500 14px/1 "Google Sans", Roboto, system-ui, sans-serif; }
+  /* Phones without a cutout (iPhone SE): a 20 pt status bar, signal left, clock centred, battery right. */
+  .classic .side { flex: 1; justify-content: flex-start; gap: 4px; }
+  .classic .side:last-child { justify-content: flex-end; }
+  .classic .time { font-size: 12px; }
+  .classic svg { height: 10px; width: auto; }
   .island { position: absolute; background: #000; border-radius: 999px; }
   .home { position: absolute; left: 50%; transform: translateX(-50%); background: currentColor; border-radius: 3px; opacity: .85; }
+  /* Fill window: the app takes main's whole box (wide layouts), no bezel, no status bar, zero insets. */
+  body.frameless main { padding: 0; }
+  body.frameless .device { padding: 0; border-radius: 0; box-shadow: none; background: none; }
+  body.frameless .screen { border-radius: 0; }
+  body.frameless .chrome { display: none; }
+  /* Screens drawer: beside the stage on wide windows (the phone re-fits), over it with a scrim below 1024 px. */
+  .drawer { display: none; flex: none; width: var(--drawer-w); max-width: 88vw; box-sizing: border-box; flex-direction: column;
+            background: #fbf9f5; border-left: 1px solid #cfc8bc; overflow: auto; }
+  body.drawer-open .drawer { display: flex; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 6px 16px; }
+  .drawer h2 { margin: 0; font-size: 15px; font-weight: 650; }
+  .drawer ul { list-style: none; margin: 0; padding: 4px 8px 8px; }
+  .drawer li button { display: block; width: 100%; min-height: 44px; text-align: left; border: 0; border-radius: 8px; background: none; padding: 7px 10px; }
+  .drawer li button:hover { background: #efebe3; }
+  .drawer li button[aria-current="page"] { background: #e8e4dc; font-weight: 650; }
+  .drawer li small { display: block; color: #6b655c; font-weight: 400; margin-top: 2px; }
+  .drawer .note { color: #6b655c; margin: 0; padding: 0 18px 16px; }
+  .close { min-width: 44px; min-height: 44px; font-size: 20px; line-height: 1; border: 0; background: none; }
+  .scrim { display: none; position: fixed; inset: 0; background: rgba(20, 18, 15, .35); z-index: 2; }
+  @media (max-width: 1023px) {
+    body.drawer-open .scrim { display: block; }
+    .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 3; box-shadow: -12px 0 32px rgba(0, 0, 0, .18); }
+  }
 </style>
 </head>
 <body>
@@ -43,18 +75,31 @@
   <select id="device" aria-label="Phone"></select>
   <span class="spec" id="spec"></span>
   <span class="grow"></span>
+  <button id="screens-btn" type="button" aria-expanded="false" aria-controls="drawer" title="Jump to a screen">Screens</button>
+  <button id="fill" type="button" aria-pressed="false" title="Fill the window with the app (wide layouts), or show it in the phone frame">Fill window</button>
   <button id="zoom" type="button" title="Fit the window, or real size (1 CSS px per point)">Fit</button>
   <button id="reload" type="button" title="Restart the app with fresh demo data">Restart</button>
   <a class="btn" id="full" target="_blank" rel="noopener">Open app alone</a>
 </header>
-<main><div class="slot" id="slot">
-  <div class="device" id="device-el">
-    <div class="screen">
-      <iframe id="app" title="NomadSwipe app" allow="geolocation; clipboard-write"></iframe>
-      <div class="chrome" id="chrome"></div>
+<div class="stage">
+  <main><div class="slot" id="slot">
+    <div class="device" id="device-el">
+      <div class="screen">
+        <iframe id="app" title="NomadSwipe app" allow="geolocation; clipboard-write"></iframe>
+        <div class="chrome" id="chrome"></div>
+      </div>
     </div>
-  </div>
-</div></main>
+  </div></main>
+  <div class="scrim" id="scrim"></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-labelledby="drawer-title">
+    <div class="drawer-head">
+      <h2 id="drawer-title">Screens</h2>
+      <button class="close" id="drawer-close" type="button" aria-label="Close screens">×</button>
+    </div>
+    <nav aria-label="Screens"><ul id="screens"></ul></nav>
+    <p class="note">A jump restarts the app at that screen with the current demo data.</p>
+  </aside>
+</div>
 <script>
 // Logical size (CSS px = iOS pt = Android dp), safe-area insets, screen corner radius and camera cutout of each phone.
 // iPhones: Apple UIKit values. Pixel 9: AOSP tokay overlay. Galaxy S25: viewport verified; insets and cutout estimated.
@@ -64,13 +109,31 @@ var DEVICES = {
   // Android tops are cutout-sized status bars (published device tables); bottoms are the gesture-nav insets (Pixel 24 dp measured on the AOSP image).
   'pixel-9':       { name: 'Pixel 9',       os: 'android', w: 412, h: 923, top: 36, bottom: 24, r: 50, hole: { d: 24, cy: 18 } },
   'galaxy-s25':    { name: 'Galaxy S25',    os: 'android', w: 360, h: 780, top: 28, bottom: 16, r: 40, hole: { d: 16, cy: 14 } },
+  // The smallest phone the app supports: auth and onboarding must fit one screen here. 20 pt status bar, home button, square screen.
+  'iphone-se':     { name: 'iPhone SE (1st gen)', os: 'ios', w: 320, h: 568, top: 20, bottom: 0, r: 0 },
 };
+// Demo trips (tools/ui-tester/mock/data.ts tripsBase, ids mockId(1, n)): 1 Lisbon & Porto Spring, 4 South America Loop (has diary visits).
+var TRIP_LISBON = '00000001-0000-4000-8000-000000000001', TRIP_SOUTH_AMERICA = '00000001-0000-4000-8000-000000000004';
+// [label, app path, hint]. Paths use app/home.tsx's params, so each opens the screen as the app's own links do.
+var SCREENS = [
+  ['Discover', '/home?tab=swiper'],
+  ['Discover in a trip', '/home?tab=swiper&tripId=' + TRIP_LISBON, 'Lisbon & Porto Spring'],
+  ['Map', '/home?tab=map'],
+  ['Map of a trip', '/home?tab=map&tripId=' + TRIP_LISBON, 'Lisbon & Porto Spring'],
+  ['Trip Diary', '/home?tab=map&tripId=' + TRIP_SOUTH_AMERICA + '&openDiary=1', 'South America Loop; the consent step comes first until it is accepted'],
+  ['Trips', '/home?tab=trips'],
+  ['Trips (web route)', '/travel-diary', '/travel-diary is the Trips list, not the Trip Diary'],
+  ['Profile', '/home?tab=profile'],
+  ['Legal', '/home?tab=profile&profileSubscreen=legal'],
+  ['Preferences', '/preferences'],
+];
 var BEZEL = 12;
 var q = new URLSearchParams(location.search);
 var id = DEVICES[q.get('device')] ? q.get('device') : 'iphone-16-pro';
 var actual = q.get('zoom') === '100';
+var frameless = q.get('frame') === '0';
 var $ = function (s) { return document.getElementById(s); };
-var frame = $('app'), sel = $('device');
+var frame = $('app'), sel = $('device'), main = document.querySelector('main');
 
 Object.keys(DEVICES).forEach(function (k) { sel.add(new Option(DEVICES[k].name, k, false, k === id)); });
 
@@ -83,6 +146,12 @@ function clock() { var d = new Date(); return d.getHours() + ':' + String(d.getM
 
 function chromeHtml(d) {
   var fill = 'fill="currentColor"';
+  if (d.os === 'ios' && !d.island) {
+    return '<div class="bar ios classic" style="height:' + d.top + 'px;padding:0 6px;box-sizing:border-box">'
+      + '<div class="side">' + (SIGNAL + WIFI).replace(/<svg /g, '<svg ' + fill + ' ') + '</div>'
+      + '<span class="time" data-clock>' + clock() + '</span>'
+      + '<div class="side">' + BATTERY.replace(/<svg /g, '<svg ' + fill + ' ') + '</div></div>';
+  }
   if (d.os === 'ios') {
     var x = (d.w - d.island.w) / 2, cy = d.island.y + d.island.h / 2;
     return '<div class="bar ios" style="height:' + 2 * cy + 'px">'
@@ -106,25 +175,43 @@ function appPath() {
 function load(path) {
   var d = DEVICES[id];
   var el = $('device-el');
-  el.style.setProperty('--w', d.w + 'px'); el.style.setProperty('--h', d.h + 'px'); el.style.setProperty('--r', d.r + 'px');
+  el.style.setProperty('--r', d.r + 'px');
   el.style.setProperty('--bezel', BEZEL + 'px'); el.style.setProperty('--outer', d.r + BEZEL + 'px');
-  $('chrome').innerHTML = chromeHtml(d);
-  $('spec').textContent = d.w + ' × ' + d.h + ' · safe area ' + d.top + ' / ' + d.bottom;
-  // The app reads its safe-area insets from the frame element (CSS env() insets are 0 inside an iframe).
-  frame.dataset.insets = JSON.stringify({ top: d.top, bottom: d.bottom, left: 0, right: 0 });
+  $('chrome').innerHTML = frameless ? '' : chromeHtml(d);
+  document.body.classList.toggle('frameless', frameless);
+  $('fill').setAttribute('aria-pressed', String(frameless));
+  $('zoom').disabled = frameless;
+  // The app reads its safe-area insets from the frame element (CSS env() insets are 0 inside an iframe), once at start.
+  // Fill window shows no status bar or home indicator, so it has none.
+  frame.dataset.insets = JSON.stringify(frameless ? { top: 0, bottom: 0, left: 0, right: 0 } : { top: d.top, bottom: d.bottom, left: 0, right: 0 });
   frame.dataset.os = d.os; // the app's own code lays out for this OS (stubs/deps/Platform.js)
   frame.src = 'app' + (path || '/');
   $('full').href = 'app' + (path || '/');
   fit();
 }
 
+// Sizes the phone to main's content box. clientWidth includes main's padding, so the padding is subtracted;
+// a ResizeObserver on main re-fits when the window or the Screens drawer changes main's size.
 function fit() {
-  var d = DEVICES[id], W = d.w + 2 * BEZEL, H = d.h + 2 * BEZEL, m = document.querySelector('main');
-  var s = actual ? 1 : Math.min(1, (m.clientWidth - 32) / W, (m.clientHeight - 20) / H);
-  $('device-el').style.transform = 'scale(' + s + ')';
+  var cs = getComputedStyle(main), el = $('device-el');
+  var aw = Math.max(0, main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+  var ah = Math.max(0, main.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom));
+  document.body.classList.toggle('actual', actual && !frameless);
+  if (frameless) {
+    el.style.setProperty('--w', aw + 'px'); el.style.setProperty('--h', ah + 'px');
+    el.style.transform = 'none';
+    $('slot').style.width = aw + 'px'; $('slot').style.height = ah + 'px';
+    $('spec').textContent = 'Fill window · ' + Math.round(aw) + ' × ' + Math.round(ah) + ' · ' + DEVICES[id].os + ' · safe area 0 / 0';
+    $('zoom').textContent = 'Fit';
+    return;
+  }
+  var d = DEVICES[id], W = d.w + 2 * BEZEL, H = d.h + 2 * BEZEL;
+  el.style.setProperty('--w', d.w + 'px'); el.style.setProperty('--h', d.h + 'px');
+  var s = actual ? 1 : Math.min(1, aw / W, ah / H);
+  el.style.transform = 'scale(' + s + ')';
   $('slot').style.width = W * s + 'px'; $('slot').style.height = H * s + 'px';
+  $('spec').textContent = d.w + ' × ' + d.h + ' · safe area ' + d.top + ' / ' + d.bottom;
   $('zoom').textContent = actual ? 'Real size' : 'Fit ' + Math.round(s * 100) + '%';
-  document.body.classList.toggle('actual', actual);
 }
 
 function sync() {
@@ -134,13 +221,63 @@ function sync() {
   u.searchParams.set('device', id);
   if (p && p !== '/') u.searchParams.set('path', p); else u.searchParams.delete('path');
   if (actual) u.searchParams.set('zoom', '100'); else u.searchParams.delete('zoom');
+  if (frameless) u.searchParams.set('frame', '0'); else u.searchParams.delete('frame');
   if (u.href !== location.href) history.replaceState(null, '', u);
+  var items = $('screens').querySelectorAll('button');
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].dataset.path === p) items[i].setAttribute('aria-current', 'page'); else items[i].removeAttribute('aria-current');
+  }
 }
+
+// ---- Screens drawer ------------------------------------------------------------------------------
+var narrow = matchMedia('(max-width: 1023px)');
+var opener = null;
+SCREENS.forEach(function (s) {
+  var li = document.createElement('li'), b = document.createElement('button');
+  b.type = 'button'; b.dataset.path = s[1]; b.textContent = s[0];
+  if (s[2]) { var small = document.createElement('small'); small.textContent = s[2]; b.appendChild(small); }
+  b.onclick = function () { load(s[1]); sync(); if (narrow.matches) closeDrawer(); };
+  li.appendChild(b); $('screens').appendChild(li);
+});
+function drawerOpen() { return document.body.classList.contains('drawer-open'); }
+function openDrawer() {
+  opener = document.activeElement;
+  document.body.classList.add('drawer-open');
+  $('screens-btn').setAttribute('aria-expanded', 'true');
+  $('drawer').setAttribute('aria-modal', String(narrow.matches));
+  sync();
+  ($('screens').querySelector('[aria-current]') || $('drawer-close')).focus();
+}
+function closeDrawer() {
+  if (!drawerOpen()) return;
+  document.body.classList.remove('drawer-open');
+  $('screens-btn').setAttribute('aria-expanded', 'false');
+  (opener && opener.focus ? opener : $('screens-btn')).focus();
+  opener = null;
+}
+function onKey(e) {
+  if (!drawerOpen()) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeDrawer(); return; }
+  // Over the stage (narrow windows) the drawer is modal: Tab cycles inside it.
+  if (e.key === 'Tab' && narrow.matches) {
+    var f = $('drawer').querySelectorAll('button'), first = f[0], last = f[f.length - 1];
+    if (!$('drawer').contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+}
+$('screens-btn').onclick = function () { if (drawerOpen()) closeDrawer(); else openDrawer(); };
+$('drawer-close').onclick = closeDrawer;
+$('scrim').onclick = closeDrawer;
+document.addEventListener('keydown', onKey);
+// Escape also works while the app has focus (same-origin frame).
+frame.addEventListener('load', function () { try { frame.contentWindow.addEventListener('keydown', onKey); } catch (e) {} });
 
 sel.onchange = function () { var p = appPath(); id = sel.value; load(p); sync(); };
 $('zoom').onclick = function () { actual = !actual; fit(); sync(); };
+$('fill').onclick = function () { var p = appPath(); frameless = !frameless; load(p); sync(); };
 $('reload').onclick = function () { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} load(appPath()); };
-addEventListener('resize', fit);
+if (window.ResizeObserver) new ResizeObserver(function () { fit(); }).observe(main); else addEventListener('resize', fit);
 
 // Status bar and home indicator turn white over dark screens, as the phone does (photo viewer, dark sheets).
 function shade(x, y) {
@@ -155,6 +292,7 @@ function shade(x, y) {
   return '#000';
 }
 setInterval(function () {
+  if (frameless) return;
   var d = DEVICES[id], c = $('chrome');
   var bar = c.querySelector('.bar'), home = c.querySelector('.home');
   if (bar) bar.style.color = shade(d.w * 0.2, 4);

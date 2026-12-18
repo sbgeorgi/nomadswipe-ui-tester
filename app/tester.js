@@ -21,6 +21,22 @@
     + 'img{-webkit-user-drag:none}';
   document.head.appendChild(css);
 
+  // Windows has no flag emoji (Trips thumbs and country chips show "PT"): give text that holds one a flag font, as phones draw it.
+  if (/^Win/.test(navigator.platform)) {
+    css.textContent += '@font-face{font-family:"Twemoji Country Flags";unicode-range:U+1F1E6-1F1FF,U+1F3F4,U+E0062-E007F;'
+      + 'src:url("https://cdn.jsdelivr.net/npm/country-flag-emoji-polyfill@0.1/dist/TwemojiCountryFlags.woff2") format("woff2");font-display:swap}';
+    var flagRe = /[\u{1F1E6}-\u{1F1FF}]/u;
+    var flagFont = function (root) {
+      var walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), n;
+      while ((n = walk.nextNode())) {
+        var el = n.parentElement;
+        if (el && flagRe.test(n.data) && el.style.fontFamily.indexOf('Twemoji') < 0) el.style.fontFamily = '"Twemoji Country Flags",' + getComputedStyle(el).fontFamily;
+      }
+    };
+    new MutationObserver(function (ms) { ms.forEach(function (m) { var t = m.target.nodeType === 3 ? m.target.parentNode : m.target; if (t) flagFont(t); }); })
+      .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  }
+
   function scroller(el, paging) {
     for (; el && el !== document.documentElement; el = el.parentElement) {
       var cs = getComputedStyle(el);
